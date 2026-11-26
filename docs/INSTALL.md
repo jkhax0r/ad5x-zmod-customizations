@@ -37,8 +37,10 @@ than this simple bead estimate; it needs physical checking.
 The toolpath fallback requires zero tip distance and zero XY G-code offsets.
 It scans low layers through purge height plus 0.5 mm, protecting extrusion,
 ordinary travel and the installed timelapse parking corridor. Complete Orca
-print-sequence metadata and complete layer markers are required. Arcs, custom
-motion macros and unknown transforms fail closed. By-layer reads are limited
+print-sequence metadata and complete layer markers are required. Absolute XY
+`G2`/`G3` I/J arcs in G17 use the configured `[gcode_arcs] resolution`, including
+full circles and helical Z moves. Orca's P1 is accepted; R-format arcs, other
+planes/turn counts, custom motion macros and unknown transforms fail closed. By-layer reads are limited
 to 16 MiB of prefix and 512 KiB of footer, 300,000 path segments and 40 seconds
 of planning, with periodic Klipper reactor yields. Square obstacle
 buffers make the reported clearance a conservative geometric lower bound.
@@ -62,7 +64,10 @@ Sequential `T0` through `T3` changes are supported with the reviewed screenless
 AD5X restore macros, `use_trash_on_print` other than 2, and no extra IFS purge.
 They must occur outside an active object, in absolute XYZ / relative E mode,
 at Z at least 5 mm and at least 1 mm above the scanned purge envelope. Other
-tool changes are rejected. Changing from skipped relative-E motion to absolute
+sequential tool changes are rejected. By-layer low `T0` through `T3` changes also
+require trash mode 1 and unchanged reviewed maintenance macros: lift 5 mm before
+XY movement, return while raised, then descend at the original point. That return
+point is protected. Changing from skipped relative-E motion to absolute
 E requires an explicit `G92 E` reset. This extension plans clearance for the
 startup bead; slicer head-clearance rules still govern collisions between parts.
 
@@ -83,6 +88,16 @@ It cleans once, brings the bed and nozzle to probing conditions, pauses for the
 selected interval, and resumes automatically into a fresh mesh. Manual Resume is
 blocked during the wait; Cancel disarms it. Twenty minutes is a configurable
 starting point from one printer's measurements, not a universal equilibrium time.
+
+When both updated purge files and this updated soak include are installed,
+`PRINT_SOAK` runs `_PURGE_PREFLIGHT` before any preparation or wait, even with
+`MINUTES=0`. Existing Orca startup lines do not need re-slicing for this change.
+The check does not move or heat anything and stops the job immediately if purge
+placement fails. Successful fallback geometry is cached, then content/settings
+are verified again at the real purge. Disabled priming and other selected purge
+algorithms are respected. A job without `PRINT_SOAK` retains its ordinary startup.
+Activate all updated files together while idle; the Python edit requires a full
+Klipper process restart as described above.
 
 ## Timelapse parking away from the camera
 

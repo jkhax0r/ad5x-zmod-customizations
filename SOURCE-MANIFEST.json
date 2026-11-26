@@ -3,11 +3,11 @@
   "files": [
     {
       "path": "macros/optional_print_soak.cfg",
-      "sha256": "282cbfb8dad12ffbac4f8ea0704d33308af771d0f6947e249c8b9daae4c69980"
+      "sha256": "ce60d1c5fddee27380c099079932b744a22027b0e2a50649da597fb3cff862d9"
     },
     {
       "path": "macros/safe_line_purge.cfg",
-      "sha256": "084c7cfba7425b1cdf703ff66b97d6b5517ad78a20da4114a1bfe7d01ce023b8"
+      "sha256": "f9c9230de8c06441424360d56bf87834d638dec9da4a1091852aeaba494cd2c9"
     },
     {
       "path": "macros/stock_mesh_average.cfg",
@@ -19,7 +19,7 @@
     },
     {
       "path": "extras/ad5x_purge.py",
-      "sha256": "687ea610ae9f2acda07ae84e052e94979f059d1ded0a320233e40752ac8a6f45"
+      "sha256": "245d14fa558e7d84805be1b9e45deb82fee20040062c7b62a2130cdec76708a9"
     },
     {
       "path": "macros/safe_timelapse.cfg",

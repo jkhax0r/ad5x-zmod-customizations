@@ -126,6 +126,47 @@ def program(minutes=20,bed=85,nozzle=250,ready=1):
     return f'PRINT_SOAK MINUTES={minutes} BED_TEMP={bed} EXTRUDER_TEMP={nozzle}\nSTART_PRINT BED_TEMP={bed} EXTRUDER_TEMP={nozzle} SOAK_READY={ready}\nTEST_PRINT'
 
 class SoakTests(unittest.TestCase):
+    def preflight_harness(self, fail=False):
+        h = SoakHarness()
+        h.objects['configfile'].data['config']['gcode_macro _PURGE_PREFLIGHT'] = {}
+        def check(c):
+            h.timeline.append('preflight')
+            self.assertEqual(h.clean_calls, 0)
+            self.assertEqual(h.mesh_calls, 0)
+            self.assertEqual(h.objects['extruder'].data['target'], 0)
+            self.assertEqual(h.objects['heater_bed'].data['target'], 0)
+            self.assertEqual(h.motion, [])
+            if fail:
+                raise gcode.CommandError('Injected purge geometry fault')
+        h.gcode.register_command('_PURGE_PREFLIGHT', check)
+        return h
+
+    def test_purge_preflight_precedes_cleaning_and_twenty_minute_soak(self):
+        h = self.preflight_harness()
+        h.run_sd(program())
+        self.assertEqual(h.timeline[:2], ['preflight', 'clean'])
+        self.assertEqual(h.state()['phase'], 1)
+        self.assertEqual(h.mesh_calls, 0)
+        h.advance(1201); h.continue_sd()
+        self.assertEqual(h.timeline[:4], ['preflight', 'clean', 'mesh', 'reheat'])
+        h.assert_clean_log(self)
+
+    def test_failed_preflight_stops_before_heat_motion_wait_or_mesh(self):
+        h = self.preflight_harness(fail=True)
+        h.run_sd(program())
+        self.assertEqual(h.objects['print_stats'].data['state'], 'error')
+        self.assertEqual((h.clean_calls, h.mesh_calls, h.print_calls), (0, 0, 0))
+        self.assertEqual(h.timer, 0)
+        self.assertEqual(h.motion, [])
+        self.assertEqual(h.objects['extruder'].data['target'], 0)
+        self.assertEqual(h.objects['heater_bed'].data['target'], 0)
+
+    def test_zero_minute_job_also_runs_preflight_first(self):
+        h = self.preflight_harness()
+        h.run_sd(program(minutes=0))
+        self.assertEqual(h.timeline[:2], ['preflight', 'clean'])
+        self.assertEqual(h.print_calls, 1)
+
     def test_new_sd_job_clears_leftover_idle_pause_before_soaking(self):
         h=SoakHarness()
         h.gcode.run_script('PAUSE_BASE')

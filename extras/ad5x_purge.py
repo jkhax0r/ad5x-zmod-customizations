@@ -15,6 +15,8 @@ MAX_SEQUENTIAL_BYTES = 256 * 1024 * 1024
 MAX_SEGMENTS = 300000
 NUMBER = r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)'
 WORDS = re.compile(r'([XYZEF])\s*(' + NUMBER + r')', re.I)
+ARC_WORDS = re.compile(r'([XYZEFIJP])\s*(' + NUMBER + r')', re.I)
+MAX_ARC_SEGMENTS = 10000
 SAFE_COMMANDS = {
     'SET_VELOCITY_LIMIT', 'SET_PRINT_STATS_INFO', 'SET_PRESSURE_ADVANCE',
     'EXCLUDE_OBJECT_START', 'EXCLUDE_OBJECT_END', 'M73', 'M104', 'M109',
@@ -142,18 +144,61 @@ def finite(value):
     return value
 
 
+def arc_points(start, end, code, clockwise, resolution, cooperate):
+    """Follow the inspected Klipper XY arc interpolation, including Z helices.
+
+    Use its configured segment length rather than just the arc's endpoint chord.
+    Klipper ignores Orca's P1 on spiral lifts; other P values remain unsupported.
+    The final segment ends at the requested endpoint even with radius rounding.
+    """
+    if resolution is None or not math.isfinite(resolution) or resolution <= 0:
+        raise PlanError('arcs require a configured gcode_arcs resolution')
+    args = code.split(None, 1)[1] if ' ' in code or '\t' in code else ''
+    matches = list(ARC_WORDS.finditer(args))
+    if ARC_WORDS.sub('', args).strip():
+        raise PlanError('unsupported arc parameters (require XY I/J format)')
+    words = {m.group(1).upper(): finite(m.group(2)) for m in matches}
+    if len(words) != len(matches) or words.get('P', 1) != 1:
+        raise PlanError('duplicate arc words or unsupported turn count')
+    i, j = words.get('I', 0.), words.get('J', 0.)
+    if not (i or j):
+        raise PlanError('arc requires a nonzero I/J center offset')
+    cx, cy = start[0] + i, start[1] + j
+    tx, ty = end[0] - cx, end[1] - cy
+    angle = math.atan2(-i * ty + j * tx, -i * tx - j * ty)
+    if angle < 0:
+        angle += 2 * math.pi
+    if clockwise:
+        angle -= 2 * math.pi
+    if angle == 0 and start[:2] == end[:2]:
+        angle = 2 * math.pi
+    dz = end[2] - start[2]
+    count = max(1, int(math.floor(math.hypot(math.hypot(i, j) * angle, dz) / resolution)))
+    if count > MAX_ARC_SEGMENTS:
+        raise PlanError('arc exceeds segment limit')
+    step, zstep = angle / count, dz / count
+    for n in range(1, count):
+        if n % 256 == 0:
+            cooperate()
+        c, s = math.cos(n * step), math.sin(n * step)
+        yield (cx - i * c + j * s, cy - i * s - j * c, start[2] + n * zstep)
+    yield tuple(end)
+
+
 def parse_paths(stream, low_z, park=None, cooperate=lambda: None,
-                toolchange=False):
+                toolchange=False, arc_resolution=1., low_toolchange=False):
     """Read complete low layers, including brim, travels, and frame parking.
 
     Require Orca metadata and layer markers; unsupported coordinate
-    transforms/macros/arcs fail closed. Include a conservative 0.5 mm path radius.
+    transforms/macros fail closed. XY I/J arcs follow native Klipper segments;
+    unsupported arc formats fail closed. Include a conservative 0.5 mm path radius.
     Real object polygons protect interiors, but synthetic BORDER boxes do not
     substitute for the actual brim paths extracted from this same file.
     """
     sequential = print_sequence(stream)
     pos = [None, None, None]
     absolute, absolute_e, epos = True, True, 0.
+    plane = 'G17'
     seen_xy_mode = seen_e_mode = False
     polygons, segments = [], []
     layer, previous_layer_z, layer_z = 0, None, None
@@ -225,6 +270,9 @@ def parse_paths(stream, low_z, park=None, cooperate=lambda: None,
             absolute_e = command == 'M82'
             seen_e_mode = True
             continue
+        if command in ('G17', 'G18', 'G19'):
+            plane = command
+            continue
         words = {k.upper(): finite(v) for k, v in WORDS.findall(code)}
         if command == 'G92':
             if any(k in words for k in 'XYZ'):
@@ -268,12 +316,25 @@ def parse_paths(stream, low_z, park=None, cooperate=lambda: None,
                 raise PlanError('incomplete sequential object geometry')
             ended = done = True
             continue
-        if sequential and command.startswith('T') and re.fullmatch(r'T[0-3]', code):
-            if (not toolchange or not absolute or absolute_e or pos[2] is None or
-                    pos[2] < max(5., low_z + 1.) or active_object is not None):
+        if command.startswith('T') and re.fullmatch(r'T[0-3]', code):
+            if (not toolchange or not absolute or absolute_e or None in pos or
+                    active_object is not None):
                 raise PlanError('tool change requires reviewed AD5X restore mode above purge height')
+            if pos[2] < max(5., low_z + 1.):
+                # The reviewed mode-1 macros lift 5 mm before any XY motion and
+                # return at that height before lowering vertically to this point.
+                # Sequential low changes remain outside this narrower contract.
+                if (sequential or not low_toolchange or pos[2] < 0 or
+                        pos[2] + 5 <= low_z + 1 or pos[2] + 5 > 220):
+                    raise PlanError('low tool change requires reviewed 5 mm lift and trash mode 1')
+                segments.append((tuple(pos[:2]), tuple(pos[:2]), .5))
+                if len(segments) > MAX_SEGMENTS:
+                    raise PlanError('too many low-layer paths')
             continue
-        if command in ('G0', 'G1', 'G00', 'G01'):
+        if command in ('G0', 'G1', 'G00', 'G01', 'G2', 'G3'):
+            arc = command in ('G2', 'G3')
+            if arc and (not absolute or plane != 'G17' or None in pos):
+                raise PlanError('arcs require known XYZ, absolute coordinates and G17 XY plane')
             new = list(pos)
             for i, axis in enumerate('XYZ'):
                 if axis in words:
@@ -286,16 +347,23 @@ def parse_paths(stream, low_z, park=None, cooperate=lambda: None,
             de = (words['E'] - epos if e_absolute else words['E']) if 'E' in words else 0.
             if 'E' in words:
                 epos = words['E'] if e_absolute else epos + words['E']
-            xy_change = new[:2] != pos[:2]
+            xy_change = arc or new[:2] != pos[:2]
             if de > 0 and xy_change:
                 if None in pos or None in new:
                     raise PlanError('extrusion before XYZ is known')
                 extruded += 1
                 if sequential and min(pos[2], new[2]) <= low_z and active_object:
                     low_objects.add(active_object)
-            if None not in pos and None not in new:
-                if min(pos[2], new[2]) <= low_z and (xy_change or de > 0):
-                    segments.append((tuple(pos[:2]), tuple(new[:2]), max(.5, width/2) if de > 0 else .5))
+            points = (arc_points(pos, new, code, command == 'G2', arc_resolution, cooperate)
+                      if arc else [new])
+            previous = pos
+            for point in points:
+                if None not in previous and None not in point:
+                    if min(previous[2], point[2]) <= low_z and (xy_change or de > 0):
+                        segments.append((tuple(previous[:2]), tuple(point[:2]), max(.5, width/2) if de > 0 else .5))
+                if len(segments) > MAX_SEGMENTS:
+                    raise PlanError('too many low-layer paths')
+                previous = point
             pos = new
         elif command == '_SET_TIMELAPSE_SETUP':
             # Orca selects parking per job. Runtime provides the named park XY.
@@ -507,6 +575,28 @@ class AD5XPurge:
                 all(hashlib.sha256(config.get('gcode_macro ' + name, {}).get('gcode', '').encode()).hexdigest() == digest
                     for name, digest in expected.items()))
 
+    def low_toolchange_supported(self):
+        # Verified maintenance macros retain the 5 mm lift until XYZ restoration.
+        expected = {
+            '_INSERT_PRUTOK_IFS': '302fd4e607e55d8826d8338c01756079e1ea0af27a29f0ac16fce034e3fceab7',
+            '_GOTO_TRASH': 'f467abdac112c8b12ba142a4a8ee71bc4320118e4df9db77b0a80ad13c0972f9',
+            '_GOTO_TRASH_STANDARD': '1bfd340c8315400a23d3f60e1c6b35fc23a9bb955896794cdf85249a0bbf1eb0',
+            '_CLEAR_REZINA': 'ef890049333b1ac2f361f3221df70a2f9b0968873d323256edc8dd9904d1789d',
+            '_SBROS_TRASH': '5e638cf94f71506179fffc76feda4ae98947c562f007847bcee3996fb20d0fd1',
+            '_PREPARE_GOTO_TRASH_OR_WIPE': '50b285e592c7a8890fb9b48ac9d273f00240e655986e5e7930ef2c571d725460',
+            '_MOVE_TO_NEAREST_EDGE': '8a8b86e04a49f3e0d633522a8786ad17f10b4a46f7d4553c9303822d7b274e21',
+            '_G28': '6cdcf24bef4ec213a4c1298aa8267ec12d57b68d8b86e424a899b0b9d4bf863f',
+            '_SBROS_TRASH_DAVIM': '9fa82627a43ff8684d4a95b517abe1809071a6da2ac6b769d8fec0aeae60c834',
+            '_MOVE_TO_CUT_PREPARE_POSITION': '65fa4f35fb42ce871ce5416095400913e139f039b27c94d314beaa9c25c2a246',
+            '_CUT_PRUTOK': '8451f7dd8f0c63b76de83c9564e77fdba070d949fdff473e6674ce9720faf78a',
+            '_REMOVE_PRUTOK_IFS': '22510057bd906c16add3be7e729173b61e7f6c6e0bcbd2286a98c7b7a2055293',
+            '_IFS_REMOVE_PRUTOK': 'dbff913bc26ed693a2f19b46f4d78daaf00ef1c87aa7f52993fe0c6ef760004d',
+        }
+        config = self.status('configfile').get('config', {})
+        return (self.status('save_variables').get('variables', {}).get('use_trash_on_print', 1) == 1 and
+                all(hashlib.sha256(config.get('gcode_macro ' + name, {}).get('gcode', '').encode()).hexdigest() == digest
+                    for name, digest in expected.items()))
+
     def cmd_edge(self, gcmd):
         dry = gcmd.get_int('DRY_RUN', 0, minval=0, maxval=1)
         filename = gcmd.get('FILE', None)
@@ -528,7 +618,10 @@ class AD5XPurge:
         k = self.status('gcode_macro _KAMP_Settings')
         client = self.status('gcode_macro _CLIENT_VARIABLE')
         toolhead = self.status('toolhead')
-        settings = self.status('configfile')['settings']['extruder']
+        config_settings = self.status('configfile')['settings']
+        settings = config_settings['extruder']
+        arc_config = config_settings.get('gcode_arcs')
+        arc_resolution = float(arc_config.get('resolution', 1.)) if arc_config is not None else None
         if float(k['tip_distance']) != 0:
             raise gcmd.error('Brim-aware fallback requires tip_distance=0; stationary blobs have unknown size')
         tl = self.status('gcode_macro TIMELAPSE_TAKE_FRAME')
@@ -558,7 +651,8 @@ class AD5XPurge:
         params = (float(k['purge_amount']), float(k['purge_height']),
                   float(k['purge_margin']), float(settings['filament_diameter']))
         toolchange = self.toolchange_supported()
-        key = (path, bed, params, json.dumps(park, sort_keys=True), toolchange)
+        low_toolchange = toolchange and self.low_toolchange_supported()
+        key = (path, bed, params, json.dumps(park, sort_keys=True), toolchange, arc_resolution, low_toolchange)
         def signature(stream, length):
             # Revalidate every byte used in the cached decision, including
             # footer metadata. A reused filename or preserved mtime is not enough.
@@ -591,7 +685,7 @@ class AD5XPurge:
                     objects = entry['objects']
                     cached = True
                 else:
-                    geometry = parse_paths(stream, params[1]+.5, park, cooperate, toolchange)
+                    geometry = parse_paths(stream, params[1]+.5, park, cooperate, toolchange, arc_resolution, low_toolchange)
                     p = choose_edge(geometry, bed, *params, cooperate=cooperate)
                     count, layers = len(geometry['segments']),geometry['layers']
                     objects = geometry['objects']

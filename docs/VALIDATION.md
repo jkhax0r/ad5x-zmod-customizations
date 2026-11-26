@@ -10,12 +10,13 @@ sensors and clocks are test doubles.
 | --- | --- |
 | Probe sampling and selectable retract | 21 |
 | Stock nine-point mesh averaging | 16 |
-| Optional soak and stale pause handling | 17 |
-| Four-edge purge placement | 18 |
+| Optional soak and stale pause handling | 20 |
+| Four-edge purge placement | 20 |
 | Actual low-layer paths and macro fallback | 35 |
+| Native arc geometry and reviewed low tool changes | 12 |
 | Staged timelapse parking and native pause/resume state | 18 |
 
-All 125 cases pass locally with Python 3.14 and Jinja2 3.1.2. The purge suite also
+All 142 cases pass locally with Python 3.14 and Jinja2 3.1.2. The purge suite also
 checks low-Z paths against 120 seeded random footprints and explicit side/corner
 examples. Public fixtures exercise the same regression assertions as the private
 checkpoint without uploading measured meshes or job snapshots.
@@ -34,6 +35,23 @@ The interval-union optimization is compared with independent polygon clipping
 across both axes, varied margins and windows, overlapping and protruding buffers,
 parallel and zero-length paths. A blocked-window case verifies that redundant
 paths are not scanned after no stroke can fit.
+
+Arc tests compare 240 deterministic cases against the retained installed Klipper
+arc implementation at three resolutions, covering both directions, full circles,
+helical moves and rounded endpoint radii. They also check buffered arc obstacles,
+extrusion/travel state, unsupported formats, bounded cooperative processing,
+cache invalidation and reviewed low tool-change return points. The early startup
+tests verify that preflight runs before cleaning/heating and the 20-minute wait;
+an injected planning failure prevents motion, heating, waiting and meshing.
+
+The arc/preflight update was backed up, installed and activated with a full
+Klipper process restart. A live nonmoving check of the failing arc-heavy file
+parsed 42,372 paths across six low layers and correctly rejected its blocked
+20 mm clearance in 22.984 seconds. A separate stored job passed in 35.730 seconds
+and a content-verified cached repeat took 0.204 seconds. Toolhead/G-code positions,
+heater targets and saved variables remained unchanged. The user configuration
+was preserved. Startup ordering was tested with native macro dispatch offline;
+no physical print was started for this validation.
 
 Sequential cases cover later-object brims, transitions and low descents after
 high layers; missing, mismatched and repeated object boundaries; unknown high

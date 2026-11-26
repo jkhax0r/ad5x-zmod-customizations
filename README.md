@@ -38,7 +38,8 @@ aggregate brim rectangle covered nearly the entire bed. The new
 [`extras/ad5x_purge.py`](extras/ad5x_purge.py) fallback checks the actual paths for
 clear partial-edge segments. It supports Orca by-layer and sequential by-object
 G-code. Sequential jobs scan every object's low paths and all object transitions.
-Unknown motion commands, arcs, incomplete geometry, and truly blocked
+XY `G2`/`G3` arcs use the installed Klipper arc resolution, including Orca's
+spiral Z lifts. Unknown motion commands, unsupported arc formats, incomplete geometry, and truly blocked
 edges still stop before purge motion. It does not reduce the configured margin.
 
 The fallback merges overlapping blocked intervals as it scans, skips paths whose
@@ -48,7 +49,15 @@ layers while retaining the four-edge search and clearance calculation. By-layer
 jobs keep the 40-second limit. Sequential jobs require a whole-file scan and have
 a 240-second limit; their cached decisions recheck the entire file's content.
 Supported AD5X filament changes restore position above the purge area. Changed
-restore macros, trash mode 2, and low tool changes require separate review.
+restore macros and trash mode 2 require separate review. Low by-layer tool changes
+require the reviewed 5 mm lift/restore sequence and trash mode 1.
+
+With the updated optional-soak include installed, `PRINT_SOAK` first runs a
+nonmoving purge preflight, before cleaning, heating, soaking or meshing. It reports
+placement/parser failures immediately and caches a successful fallback plan for
+the later purge. Existing Orca `PRINT_SOAK` startup lines need no change. The final
+purge still revalidates the file and settings. Disabled priming or another selected
+purge algorithm is respected.
 
 **Install both files:** place the macro and helper in `mod_data`, link the helper
 into native Klipper's extras directory as described in
@@ -113,7 +122,7 @@ clearance, clipped boundaries, brim bounds, bead allowance, full stroke/wipe fit
 error paths, state restoration, and 120 seeded random footprints. The suites run
 in separate processes because the legacy harness changes global logging.
 
-This public release has **125 passing offline tests**. The fallback was also
+This public release has **142 passing offline tests**. The fallback was also
 deployed and checked without motion on the development printer against the file
 that exposed the aggregate-box failure. Physical extrusion qualification remains
 pending. The timelapse override is deployed and checked without motion; its

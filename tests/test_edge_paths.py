@@ -107,7 +107,7 @@ class SequentialTests(unittest.TestCase):
             with self.subTest(bad=bad[-150:]),self.assertRaises(p.PlanError):geometry(bad)
 
     def test_unsupported_high_commands_and_post_end_moves_fail_closed(self):
-        for cmd in ['G28','G92 X0','G2 X20 Y20 I1 J1','CUSTOM_MOVE','SET_GCODE_OFFSET Z1']:
+        for cmd in ['G28','G92 X0','G2 X20 Y20 R1','CUSTOM_MOVE','SET_GCODE_OFFSET Z1']:
             with self.subTest(cmd=cmd),self.assertRaises(p.PlanError):
                 geometry(sequential_job(high=cmd+'\n'))
         with self.assertRaises(p.PlanError):
@@ -252,8 +252,8 @@ class GeometryTests(unittest.TestCase):
         g=geometry(data)
         self.assertEqual([b for a,b,w in g['segments']],[(60.,50.),(70.,50.),(80.,50.)])
 
-    def test_unsupported_arcs_transforms_and_toolchanges_fail_closed(self):
-        for cmd in ['G2 X50 Y50 I2 J2 E1','G92 X0','G20','SET_GCODE_OFFSET X10','T1','CUSTOM_MACRO']:
+    def test_unsupported_arc_formats_transforms_and_toolchanges_fail_closed(self):
+        for cmd in ['G2 X50 Y50 R2 E1','G92 X0','G20','SET_GCODE_OFFSET X10','T1','CUSTOM_MACRO']:
             with self.subTest(cmd=cmd),self.assertRaises(p.PlanError):
                 geometry(job('G1 X50 Y50\nG1 Z.25\n'+cmd))
 

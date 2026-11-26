@@ -77,6 +77,25 @@ class PurgeHarness(Harness):
 
 
 class PlacementTests(unittest.TestCase):
+    def test_preflight_uses_dry_path_and_respects_disabled_priming(self):
+        h = PurgeHarness()
+        h.gcode.run_script('_PURGE_PREFLIGHT')
+        self.assertTrue(any('Purge preflight passed' in m for m in h.messages))
+        self.assertTrue(any('Purge placement:' in m for m in h.messages))
+        self.assertEqual(h.motion, [])
+        self.assertNotIn('_DISABLE_SENSOR', h.commands)
+        h.messages.clear()
+        h.objects['save_variables'].data['variables']['disable_priming'] = 1
+        h.gcode.run_script('_PURGE_PREFLIGHT')
+        self.assertEqual(h.messages, [])
+
+    def test_preflight_does_not_claim_success_when_planning_fails(self):
+        h = PurgeHarness((.223, .223, 219.777, 219.777))
+        with self.assertRaises(gcode.CommandError):
+            h.gcode.run_script('_PURGE_PREFLIGHT')
+        self.assertFalse(any('Purge preflight passed' in m for m in h.messages))
+        self.assertEqual(h.motion, [])
+
     def test_selects_each_of_four_sides(self):
         for side,b in [('front',(20,100,200,180)),('left',(100,20,180,200)),('right',(20,20,120,200)),('back',(20,20,200,120))]:
             with self.subTest(side=side):
