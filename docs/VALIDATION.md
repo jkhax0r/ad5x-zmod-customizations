@@ -12,11 +12,11 @@ sensors and clocks are test doubles.
 | Stock nine-point mesh averaging | 16 |
 | Optional soak and stale pause handling | 20 |
 | Four-edge purge placement | 20 |
-| Actual low-layer paths and macro fallback | 35 |
+| Actual low-layer paths and macro fallback | 40 |
 | Native arc geometry and reviewed low tool changes | 12 |
 | Staged timelapse parking and native pause/resume state | 18 |
 
-All 142 cases pass locally with Python 3.14 and Jinja2 3.1.2. The purge suite also
+All 147 cases pass locally with Python 3.14 and Jinja2 3.1.2. The purge suite also
 checks low-Z paths against 120 seeded random footprints and explicit side/corner
 examples. Public fixtures exercise the same regression assertions as the private
 checkpoint without uploading measured meshes or job snapshots.
@@ -35,6 +35,27 @@ The interval-union optimization is compared with independent polygon clipping
 across both axes, varied margins and windows, overlapping and protruding buffers,
 parallel and zero-length paths. A blocked-window case verifies that redundant
 paths are not scanned after no stroke can fit.
+
+The dense-path regression compares 7,200 straight extrusion moves interleaved
+with changes to coordinate/extrusion modes, width, height and arcs against the
+general parser with its shortcut disabled. It also checks sequential object
+coverage, other syntax, invalid state, segment limits, cooperative yielding and
+the enlarged but bounded by-layer timeout.
+
+The December dense-layer failure contained 82,152 paths across 15 low layers.
+On the printer's native Python, the previous code took 35.799 seconds to parse
+and 9.326 seconds to choose the edge (45.124 seconds total), exceeding its
+40-second deadline. The strict linear-move shortcut reduced this to 20.635
+seconds parsing and 9.093 seconds planning (29.729 seconds total). Serialized
+geometry hashes and the selected placement matched exactly between versions:
+left edge, X3.000 Y176.935, with 26.830 mm guaranteed clearance. The configured
+15 mm minimum margin and all geometry checks were preserved. Dense by-layer
+jobs now have a cooperative 120-second limit; sequential jobs retain 240 seconds.
+After a verified backup and full idle Klipper process restart, the installed
+command passed the same file in 34.574 seconds uncached and 0.193 seconds cached.
+Both reported the same 82,152 paths, 15 layers and placement. User configuration
+and the purge macro were unchanged. Positions, heater targets and saved variables
+remained unchanged through both nonmoving checks; no print was started.
 
 Arc tests compare 240 deterministic cases against the retained installed Klipper
 arc implementation at three resolutions, covering both directions, full circles,

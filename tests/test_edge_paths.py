@@ -164,6 +164,48 @@ class SequentialTests(unittest.TestCase):
 
 
 class GeometryTests(unittest.TestCase):
+    def test_dense_linear_fast_path_matches_full_parser_with_modal_changes(self):
+        rng = random.Random(1201)
+        body = 'G1 X50 Y50\nG1 Z.25\n'
+        for i in range(7200):
+            if i % 600 == 0:
+                body += (';WIDTH:2.4\nG91\nG1 X1 Y2 E.1\nG90\n'
+                         'M82\nG92 E0\nG1 X50 Y50 E1\nM83\n'
+                         'G1 X50 Y50 E0\nG1 X50 Y50 E.5\n'
+                         'G3 I1 J0 E.1\nG1 Z2\nG1 X60 Y60 E1\nG1 Z.25\n')
+            body += 'G1 X%.6f Y%.6f E%s\n' % (
+                rng.uniform(-20,240), rng.uniform(-20,240), rng.choice(['.1','-.2','0']))
+        data = job(body)
+        actual = geometry(data)
+        with unittest.mock.patch.object(p, '_FAST_XYE', re.compile(rb'(?!)')):
+            expected = geometry(data)
+        self.assertEqual(actual, expected)
+
+    def test_linear_shortcut_preserves_sequential_object_coverage(self):
+        data = sequential_job().replace(b'G1 X100 Y80 E1', b'G1 X100 Y80 E.1\r\n')
+        actual = geometry(data)
+        with unittest.mock.patch.object(p, '_FAST_XYE', re.compile(rb'(?!)')):
+            self.assertEqual(actual, geometry(data))
+        self.assertEqual(actual['objects'], 2)
+
+    def test_linear_shortcut_falls_back_for_other_syntax_and_rejects_bad_state(self):
+        for move in ['G1 X60 Y50 E.1 F1200', 'G1 X60 Y50 E.1 ;comment',
+                     'G1 X+00060. Y.5 E-.0000000000001', 'G1 X60Y50 E.1',
+                     'G1 X60 Y50 Z.1 E.1', 'g1 x60 y50 e.1']:
+            data = job('G1 X50 Y50\nG1 Z.25\nG1 X51 E.1\n' + move)
+            actual = geometry(data)
+            with unittest.mock.patch.object(p, '_FAST_XYE', re.compile(rb'(?!)')):
+                self.assertEqual(actual, geometry(data))
+        for data in [job('G1 X50 Y50 E.1'), job(header='G90'),
+                     job('G1 X50 Y50\nG1 Z.25\nG1 X100001 Y50 E.1')]:
+            with self.assertRaises(p.PlanError):
+                geometry(data)
+
+    def test_linear_shortcut_enforces_segment_limit(self):
+        data = job('G1 X50 Y50\nG1 Z.25\nG1 X51 Y50 E.1\nG1 X52 Y50 E.1\n')
+        with unittest.mock.patch.object(p, 'MAX_SEGMENTS', 1), self.assertRaisesRegex(p.PlanError, 'too many'):
+            geometry(data)
+
     def test_interval_union_matches_independent_clipping_on_mixed_obstacles(self):
         # Clip each segment as a degenerate polygon for an independent oracle.
         # Include zero-length/parallel paths, overlapping buffers and margins.
@@ -352,6 +394,28 @@ class IntegrationTests(unittest.TestCase):
         self.h.objects['gcode_macro _KAMP_Settings'].data['purge_margin']=21.
         self.h.gcode.run_script('LINE_PURGE DRY_RUN=1')
         self.assertIn('cached=0',self.h.messages[-1])
+
+    def test_dense_job_has_more_than_40_seconds_but_still_yields_and_times_out(self):
+        original = p.parse_paths
+        now = [1.]
+        pauses = []
+        self.h.reactor.monotonic = lambda: now[0]
+        self.h.reactor.pause = lambda t: pauses.append(t)
+        def delayed(*args, **kwargs):
+            now[0] += 45.
+            return original(*args, **kwargs)
+        with unittest.mock.patch.object(p, 'parse_paths', delayed):
+            self.h.gcode.run_script('LINE_PURGE DRY_RUN=1')
+        self.assertTrue(pauses)
+        self.assertIn('dry_run=1', self.h.messages[-1])
+        self.h.objects['ad5x_purge'].cache = None
+        def expired(*args, **kwargs):
+            now[0] += 121.
+            return original(*args, **kwargs)
+        with unittest.mock.patch.object(p, 'parse_paths', expired):
+            with self.assertRaisesRegex(gcode.CommandError, '120 seconds while reading paths'):
+                self.h.gcode.run_script('LINE_PURGE DRY_RUN=1')
+        self.assertEqual(self.h.motion, [])
 
 
 if __name__ == '__main__':unittest.main(verbosity=2)

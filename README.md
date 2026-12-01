@@ -45,9 +45,13 @@ edges still stop before purge motion. It does not reduce the configured margin.
 The fallback merges overlapping blocked intervals as it scans, skips paths whose
 full buffer is already covered, and stops checking a candidate once no purge
 stroke can fit. This avoids repeatedly clipping redundant paths in complex low
-layers while retaining the four-edge search and clearance calculation. By-layer
-jobs keep the 40-second limit. Sequential jobs require a whole-file scan and have
-a 240-second limit; their cached decisions recheck the entire file's content.
+layers while retaining the four-edge search and clearance calculation. Common
+Orca straight extrusion moves use a strict fast parser with identical protected
+paths; other syntax goes through the general parser. Dense by-layer jobs have a
+120-second limit, with a path-count/timing report before the edge search.
+Sequential jobs require a whole-file scan and have a 240-second limit; their
+cached decisions recheck the entire file's content. Both scans yield to Klipper
+throughout, and timeout errors identify which stage was still running.
 Supported AD5X filament changes restore position above the purge area. Changed
 restore macros and trash mode 2 require separate review. Low by-layer tool changes
 require the reviewed 5 mm lift/restore sequence and trash mode 1.

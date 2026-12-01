@@ -19,7 +19,7 @@
     },
     {
       "path": "extras/ad5x_purge.py",
-      "sha256": "245d14fa558e7d84805be1b9e45deb82fee20040062c7b62a2130cdec76708a9"
+      "sha256": "acfa73fa312397c848b9b23859e53c4d276258a29fcd62bec58252b00def0036"
     },
     {
       "path": "macros/safe_timelapse.cfg",
